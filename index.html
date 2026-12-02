@@ -540,7 +540,8 @@ const CFG = {
   BOSS_BREATH_CHANCE: 0.3,   // v44: xác suất trùm nhảy lùi / giữ khoảng cách sau mỗi chiêu để người chơi thở
   BOSS_BREATH_TIME: [1.2, 2.2],
   BOSS_ALLY_BY_PARTY: { 1: 0.25, 2: 0.25, 3: 0.5, 4: 0.7 },   // v60: hệ số sát thương trùm → đồng đội theo số đồng đội (giảm 75% / 50% / 30%)
-  BOSS_ALLY_DMG: 0.25,       // v44: sát thương trùm gây cho đồng đội nhân hệ số này (giảm 75%)
+  BOSS_ALLY_DMG: 0.25,       // v44: (không còn dùng từ v183)
+  BOSS_ALLY_FLAT: 1,         // v183: hệ số sát thương trùm → đồng đội, CỐ ĐỊNH cho mọi số lượng đồng đội (1 = nhận đủ sát thương; đặt 0.5 = giảm 50%...)
   ENEMY_DMG_MUL: 2.2,   // nhân sát thương mọi đòn của quái (thường/tinh nhuệ/trùm). 1 = như cũ; tăng để trừng phạt người chơi chủ quan
   SPEED_MUL: { player: 0.72, enemy: 0.8, ally: 0.72 },   // hệ số tốc độ di chuyển (1 = như cũ). Giảm để tăng thử thách; không ảnh hưởng tốc độ lăn / lao đòn
   ENEMY: {
@@ -2910,10 +2911,12 @@ function damageEnemy(e, raw, kind, crit, opt) {
     const fa = Math.abs(angDiff(Math.atan2(G.P.y - e.y, G.P.x - e.x), e.gAng === undefined ? 0 : e.gAng));
     if (fa < 1.25) { const K = EKIT[e.kit] || {}; amt = Math.max(1, Math.round(amt * (K.gdmg || 0.2))); e.guardHits = (e.guardHits || 0) + 1; popTxt(e.x, e.y - e.radius * 2 - 14, '🛡 CHẶN', '#94a3b8', 14, { life: 0.5 }); burst(e.x + e.face * e.radius, e.y - e.radius, '#e2e8f0', 3, 90, 0.2); if (e.guardHits >= (K.gbreak || 5)) { e.guardHits = 0; e.guardBreakT = 1.8; e.recover = 0.9; e.mv = null; floatText(e.x, e.y - e.radius * 2 - 28, 'MẤT THẾ!', '#fde047', 16, { life: 0.9 }); } }
   }
-  e.hp -= amt; if (e.kit === 'zdragon') e._rcv = (e._rcv || 0) + amt; e.flash = 0.12; if (!opt.quiet) enterCombat(); else G.P.lastCombat = G.t;
+  e.hp -= amt; if (e.kit === 'zdragon') e._rcv = (e._rcv || 0) + amt; if (!opt.noFx && !opt.noFlash) e.flash = 0.12; if (!opt.quiet) enterCombat(); else G.P.lastCombat = G.t;   // v182: noFx / noFlash cho sát thương liên tục
   if (e.state === 'idle') e.state = 'chase';
-  floatText(e.x, e.y - e.radius * 2 - 6, String(amt), dmgColor(kind, crit), crit ? 26 : 17, { big: crit });
-  burst(e.x, e.y - e.radius, dmgColor(kind, crit), crit ? 8 : 4, 120, 0.3);
+  if (!opt.noFx) {
+    floatText(e.x, e.y - e.radius * 2 - 6, String(amt), dmgColor(kind, crit), crit ? 26 : 17, { big: crit });
+    burst(e.x, e.y - e.radius, dmgColor(kind, crit), crit ? 8 : 4, 120, 0.3);
+  }
   if (crit) G.shake = Math.max(G.shake, 6);
   if (!opt.ally && !opt.mute && performance.now() - _sfxiT > 260) SFX.hit(crit);
   if (S.vamp > 0 && !opt.ally) healPlayer(amt * S.vamp * (e && e.boss ? CFG.SOULS.vampBossMul : 1), true);
@@ -3000,7 +3003,7 @@ function respawnPlayer() {
   const P = G.P, a = ALTARS.find(x => x.id === G.respawnAlt) || ALTARS[0];
   if (G.dungeon) { G.dungeon = null; G.enemies = G.worldEnemies; G.chests = G.worldChests; G.proj = []; G.tele = []; }
   G.drops = [];
-  leaveCombat(); recalcStats(); P.hp = S.maxHp; P.mana = Math.min(S.maxMana, S.startMana); P.stam = S.stamMax; P.exhausted = false; P.shield = 0; P.invuln = 2;
+  leaveCombat(); recalcStats(); P.hp = S.maxHp; P.estus = S.estusMax; P.eCd = 0; P.mana = Math.min(S.maxMana, S.startMana); P.stam = S.stamMax; P.exhausted = false; P.shield = 0; P.invuln = 2;
   reviveTeam(); reviveAllEnemies(); P.x = a.x; P.y = a.y + 70; P.moveTarget = null; G.dead = false; G.zone = -1; updateCamera(0, true); SFX.heal(); hint('Hồi sinh tại ' + a.name); saveGame();
 }
 
@@ -3123,7 +3126,7 @@ function updatePlayer(dt) {
   if (S.hpRegen > 0 && P.hp < S.maxHp && !G.dead) P.hp = Math.min(S.maxHp, P.hp + S.hpRegen * dt * (P.inCombat ? CFG.SOULS.combatRegenMul : 1) * (B.ultT > 0 && B.ultK === 'warrior' ? ULT.warrior.heal : 1));
   if (F.redemption) { B.redemptionT += dt; if (B.redemptionT >= 4) { B.redemptionT = 0; healPlayer((S.maxHp - P.hp) * CFG.SOULS.redemptionPct, true); } }
   if (F.dclaw) { B.dclawT += dt; if (B.dclawT >= 2) { B.dclawT = 0; healPlayer(S.maxHp * CFG.SOULS.dclawPct, true); } }
-  if (F.sunfire) { B.sunT += dt; if (B.sunT >= 1) { B.sunT = 0; for (const e of G.enemies) { if (e.dead || e.spawnT > 0 || Math.hypot(e.x - P.x, e.y - P.y) > 130 + e.radius) continue; damageEnemy(e, Math.min(60, e.maxHp * 0.02), 'magic', false, { quiet: true }); } } }
+  if (F.sunfire) { B.sunT += dt; if (B.sunT >= 1) { B.sunT = 0; for (const e of G.enemies) { if (e.dead || e.spawnT > 0 || Math.hypot(e.x - P.x, e.y - P.y) > 130 + e.radius) continue; damageEnemy(e, Math.min(60, e.maxHp * 0.02), 'magic', false, { quiet: true, noFlash: true }); } } }
   if (F.gargoyle) { let n = 0; for (const e of G.enemies) if (!e.dead && e.state === 'chase' && Math.abs(e.x - P.x) < 260 && Math.abs(e.y - P.y) < 260) n++; B.garg = Math.min(6, n); }
   else B.garg = 0;
 
@@ -3711,7 +3714,7 @@ function aiKit(e, dt, d, dx, dy) {
   }
   if (e.atkCd <= 0) { const id = pickMove(e, d, K); if (id) startMove(e, id); }
 }
-function bossAllyMul() { const n = G.team.length, T = CFG.BOSS_ALLY_BY_PARTY; return T[Math.min(Math.max(n, 1), 4)] !== undefined ? T[Math.min(Math.max(n, 1), 4)] : CFG.BOSS_ALLY_DMG; }   // v60: sát thương trùm lên đồng đội giảm 75% / 50% / 30% theo số đồng đội 2 / 3 / 4
+function bossAllyMul() { return CFG.BOSS_ALLY_FLAT; }   // v183: bỏ việc giảm sát thương trùm lên đồng đội theo số đồng đội (trước: ×0.25 / ×0.25 / ×0.5 / ×0.7 theo 1–4 đồng đội)   // v60: sát thương trùm lên đồng đội giảm 75% / 50% / 30% theo số đồng đội 2 / 3 / 4
 function isBossE(e) { return !!e && (e.type === 'boss' || !!e.arena || /^(ornstein|smough)/.test(e.kit || '')); }
 function endMove(e, rec) { const K = EKIT[e.kit] || EKIT.goblin, cd = K.cd || [1, 1.8]; e.lastMv = e.mv && e.mv.id; e.recover = rec; e.mv = null; e.atkCd = cd[0] + Math.random() * (cd[1] - cd[0]); e.windup = 0; e.air = 0; e.dashing = false; e.charge = 0; e.spinA = 0; e.spinAng = undefined; e.bk = null; e.drg = 0;
   if (/^db/.test(e.kit || '') && e.hp < e.maxHp * 0.5) { e.atkCd *= 0.7; e.recover *= 0.85; }   // v180: dưới 50% máu — nổi điên, ra đòn dồn dập hơn
@@ -4256,7 +4259,7 @@ function updateEnemies(dt) {
     if (e.riseT > 0) { e.riseT -= dt; continue; }
     if (e.stunT > 0 && isBossE(e)) e.stunT = 0;   // chốt chặn: trùm miễn nhiễm choáng
     if (e.stunT > 0) { e.stunT -= dt; cancelEnemyAttacks(e); continue; }   // choáng (Tiên Phong)
-    if (e.burnT > 0) { e.burnT -= dt; e.burnTick = (e.burnTick || 0) + dt; if (e.burnTick >= 1) { e.burnTick = 0; damageEnemy(e, Math.min(70, e.maxHp * 0.015), 'magic', false, { quiet: true }); if (e.dead) continue; } }
+    if (e.burnT > 0) { e.burnT -= dt; e.burnTick = (e.burnTick || 0) + dt; if (e.burnTick >= 1) { e.burnTick = 0; damageEnemy(e, Math.min(70, e.maxHp * 0.015), 'magic', false, { quiet: true, noFlash: true }); if (e.dead) continue; } }
     e.atkCd -= dt;
     const dx = ddx, dy = ddy, d = Math.hypot(dx, dy), C = E[e.type];
     const hd = Math.hypot(e.x - e.hx, e.y - e.hy), leash = (e.type === 'boss' || e.pair) ? CFG.LEASH_BOSS : CFG.LEASH * (e.zone === 1 ? CFG.FOREST.leashMul : 1);
@@ -4561,9 +4564,11 @@ function shopStock(v) {   // v14: nhiều mặt hàng hơn, đồ độc quyền
   const epoch = Math.floor((G.kills || 0) / CFG.SHOP_ROT_KILLS);
   const r = mulberry32(CFG.SEED + 500 + v.merchant * 31 + epoch * 977), zi = zoneIndexAt(v.x, v.y), out = [];
   const byR = gearByRarity().map(a => a.filter(k => k !== 'ring' && k !== 'boots'));
-  const take = (arr, n) => { arr = arr.slice(); for (let i = 0; i < n; i++) { const k = arr.splice(Math.floor(r() * arr.length), 1)[0]; if (k) out.push(k); } };
-  const m = v.merchant > 0 ? 1 : 0;
-  take(byR[0], 2); take(byR[1], 3); take(byR[2], 2 + Math.min(2, zi)); take(byR[3], 1 + (zi >= 2 ? 1 : 0)); take(byR[4], zi >= 3 ? 1 + m : (zi >= 2 ? 1 : 0)); take(byR[5], zi >= 4 ? 1 : 0);
+  const seen = new Set(), sig = k => { const st = (ITEMS[k] && ITEMS[k].stats) || {}; return Object.keys(st).sort().slice(0, 2).join('+'); };
+  const take = (arr, n) => { arr = arr.slice(); for (let i = 0; i < n; i++) { let c = arr.filter(k => !seen.has(sig(k))); if (!c.length) c = arr; const k = c[Math.floor(r() * c.length)]; if (!k) break; arr.splice(arr.indexOf(k), 1); seen.add(sig(k)); out.push(k); } };   /* v185: ưu tiên loại chỉ số chưa có trong quầy → đa dạng */
+  const m = v.merchant > 0 ? 1 : 0, Z = Math.max(0, Math.min(4, zi));
+  /* v185: nhiều hàng hơn, cấp độ hiếm mở dần theo khu vực của thương nhân (Làng → Hang Ma) */
+  take(byR[0], [3, 3, 2, 1, 0][Z]); take(byR[1], [4, 4, 3, 3, 2][Z]); take(byR[2], [2, 3, 4, 4, 4][Z] + m); take(byR[3], [0, 1, 2, 3, 3][Z] + (m && Z >= 2 ? 1 : 0)); take(byR[4], [0, 0, 1, 2, 3][Z] + (m && Z >= 3 ? 1 : 0)); take(byR[5], [0, 0, 0, 1, 2][Z]);
   out.sort((x, y) => rarityOf(x) - rarityOf(y));
   out.unshift('ring', 'boots'); if (v.merchant > 0) out.push('forge'); if (v.merchant > 1) out.push('shovel');
   return out.filter((x, i) => out.indexOf(x) === i && ITEMS[x]);
@@ -11832,7 +11837,7 @@ function champPickTarget(a, crowd) {
   const P = G.P; let best = null, bd = 1e9;
   for (const e of G.enemies) {
     if (e.dead || e.spawnT > 0 || e.state === 'return') continue;
-    const dp = Math.hypot(e.x - P.x, e.y - P.y); if (dp > (CHAMPS[a.def].range > 2 ? 340 : 420)) continue;   // v65: đánh xa không đuổi mục tiêu quá xa người chơi
+    const dp = Math.hypot(e.x - P.x, e.y - P.y); if (dp > (CHAMPS[a.def].range > 2 ? 620 : 720)) continue;   /* v184: tự chiến đấu trong tầm nhìn */   // v65: đánh xa không đuổi mục tiêu quá xa người chơi
     if (e.state === 'idle' && dp > 170) continue;   // không tự kéo quái ngủ ở xa
     const d = Math.hypot(e.x - a.x, e.y - a.y) + (claims.get(e) || 0) * 190; if (d < bd) { bd = d; best = e; }
   }
@@ -11952,13 +11957,13 @@ function updateTeam0(dt) {
     if (C.maxMana > 0 && IT.mreg > 0 && a.mana < C.maxMana - 1) a.mana = Math.min(C.maxMana - 1, a.mana + IT.mreg * dt);
     a.atkCd -= dt; if (a.castT > 0) a.castT -= dt; if (a.animAttack > 0) a.animAttack -= dt; if (a.animCast > 0) a.animCast -= dt; if (a.spawnAnim > 0) a.spawnAnim -= dt; if (a.upgradeGlow > 0) a.upgradeGlow -= dt;
     a.tgtT = (a.tgtT || 0) - dt;
-    let tg = a.tgt; if (!tg || tg.dead || tg.spawnT > 0 || tg.state === 'return' || Math.hypot(tg.x - P.x, tg.y - P.y) > 460 || (crowd >= 2 && a.tgtT <= 0)) { tg = a.tgt = champPickTarget(a, crowd); a.tgtT = 0.9 + Math.random() * 0.7; }
+    let tg = a.tgt; if (!tg || tg.dead || tg.spawnT > 0 || tg.state === 'return' || Math.hypot(tg.x - P.x, tg.y - P.y) > 780 || (crowd >= 2 && a.tgtT <= 0)) { tg = a.tgt = champPickTarget(a, crowd); a.tgtT = 0.9 + Math.random() * 0.7; }
     const dP = Math.hypot(P.x - a.x, P.y - a.y);
     a.rollCd = (a.rollCd || 0) - dt; const hpf = a.hp / Math.max(1, a.maxHp);   // v65: AI sinh tồn
-    if (hpf < 0.35) a.retreat = true; else if (hpf > 0.62) a.retreat = false;
+    if (hpf < 0.22) a.retreat = true; else if (hpf > 0.45) a.retreat = false;   /* v184: máu thấp → đánh thận trọng (né, giữ khoảng cách) chứ không bỏ chạy */
     let rolling = false, forced = false;
     if (a.rollT > 0) { a.rollT -= dt; a.x += a.rvx * dt; a.y += a.rvy * dt; a.invuln = Math.max(a.invuln, 0.08); rolling = true; a.moving = true; a.walkPhase += dt * 16; }
-    if (dP > 760) { const an = Math.random() * TAU; a.x = P.x + Math.cos(an) * 60; a.y = P.y + Math.sin(an) * 36; a.tgt = null; burst(a.x, a.y - 20, C.glow, 8, 120, 0.4); continue; }
+    if (dP > 1150) { const an = Math.random() * TAU; a.x = P.x + Math.cos(an) * 60; a.y = P.y + Math.sin(an) * 36; a.tgt = null; burst(a.x, a.y - 20, C.glow, 8, 120, 0.4); continue; }
     let tx = a.x, ty = a.y, spd = 215 * CFG.SPEED_MUL.ally * (ranged ? CFG.RANGED_SLOW : 1), want = false, engaged = false;
     if (tg) {
       const d = Math.hypot(tg.x - a.x, tg.y - a.y), stop = ranged ? reach * 0.85 : reach * 0.8 + tg.radius;
@@ -11987,10 +11992,10 @@ function updateTeam0(dt) {
       let thr = allyThreat(a);
       a.dodgeT = (a.dodgeT || 0) - dt;
       if (thr && a.dodgeT <= 0) { a.dodgeT = 0.7; a.dodgeOk = Math.random() < CFG.ALLY_DODGE; }   // v65: chỉ một phần nhỏ lần đồng minh nhận ra và né kịp
-      if (thr && !a.dodgeOk) thr = null;
+      if (a.retreat) a.dodgeOk = true; if (thr && !a.dodgeOk) thr = null;
       if (thr) {
         if (thr.u >= 0.55 && a.rollCd <= 0 && (ranged || hpf < 0.7 || thr.big || thr.u >= 0.95)) {
-          a.rollT = 0.22; a.rvx = thr.x * 470; a.rvy = thr.y * 470; a.invuln = Math.max(a.invuln, 0.3); a.rollCd = ranged ? 4.5 : 6.5;
+          a.rollT = 0.22; a.rvx = thr.x * 470; a.rvy = thr.y * 470; a.invuln = Math.max(a.invuln, 0.3); a.rollCd = (ranged ? 4.5 : 6.5) * (a.retreat ? 0.55 : 1);
           burst(a.x, a.y - 14, C.glow, 5, 110, 0.25); rolling = true; a.moving = true;
         } else { tx = a.x + thr.x * 120; ty = a.y + thr.y * 120; spd *= 1.8; want = true; forced = true; }
       } else {
@@ -12000,14 +12005,14 @@ function updateTeam0(dt) {
           const px = P.x - mn.e.x, py = P.y - mn.e.y, pl = Math.hypot(px, py) || 1, bx = P.x + px / pl * 70, by = P.y + py / pl * 50;
           const hx = bx - a.x, hy = by - a.y, hl = Math.hypot(hx, hy) || 1, vx = ux + hx / hl * 0.7, vy = uy + hy / hl * 0.7, vl = Math.hypot(vx, vy) || 1;
           tx = a.x + vx / vl * 120; ty = a.y + vy / vl * 120; spd *= 1.22; want = true; forced = true;
-        } else if (a.retreat) want = false;
+        }
       }
     }
     if (!want) {   // theo sát người chơi theo đội hình
       const ang = (P.face > 0 ? Math.PI : 0) + (i - (n - 1) / 2) * 0.85, r = 62 + (i % 2) * 16;
       const sx = P.x + Math.cos(ang) * r, sy = P.y + Math.sin(ang) * r * 0.55;
-      if (!tg || dP > 330 || a.retreat) { tx = sx; ty = sy; want = Math.hypot(sx - a.x, sy - a.y) > 8; }
-      if (dP > 200) spd = 380 * CFG.SPEED_MUL.ally * (ranged ? CFG.RANGED_SLOW : 1);
+      if (!tg || dP > 700) { tx = sx; ty = sy; want = Math.hypot(sx - a.x, sy - a.y) > 8; }
+      if (dP > (tg ? 640 : 200)) spd = 380 * CFG.SPEED_MUL.ally * (ranged ? CFG.RANGED_SLOW : 1);
     }
     if (want && !rolling) {
       const dx = tx - a.x, dy = ty - a.y, m = Math.hypot(dx, dy) || 1, st = Math.min(m, spd * dt);
@@ -12756,7 +12761,7 @@ function castSkillE() {
 const ULT = {
   manaMul: 2, stam: 24,
   qCd: { rogue: 6, warrior: 7, vanguard: 8, archer: 7, acolyte: 8, nuquy: 6 },
-  nuquy: { batLen: 4.6, batW: 1.5, batDmg: 90, batAtk: 1.15, vamp: 0.2, kissDmg: 52, kissAtk: 0.65, shred: 0.30, shredT: 5, stun: 1.0, N: 10, dur: 6, bite: 7, biteAtk: 0.08, biteAp: 0.1, biteCd: 0.4, biteVamp: 0.1, healPct: 0.5 },
+  nuquy: { batLen: 4.6, batW: 1.5, batDmg: 115, batAtk: 1.35, vamp: 0.1, kissDmg: 66, kissAtk: 0.8, shred: 0.30, shredT: 5, stun: 1.0, N: 10, dur: 6, bite: 7, biteAtk: 0.1, biteAp: 0.13, biteCd: 0.4, biteVamp: 0.05, healPct: 0.3 },
   warrior: { dur: 6, as: 0.5, armor: 40, heal: 2 },
   archer: { dur: 6, as: 0.45, flat: 30, atkR: 0.4, apR: 0.5 },
   rogue: { stabs: 4, len: 3.4, width: 78, mult: 0.9, healPct: 0.035, healAtk: 0.12 },
@@ -12805,7 +12810,8 @@ function updateHellBats(dt) {   // v90: bầy dơi Địa Ngục (logic gốc t�
             b.cd = R.biteCd; b.bite = 0.14;
             const rc = (sw.rec || (sw.rec = new Map())).get(t) || { n: 0, at: -9 }; if (sw.age - rc.at > 1.2) rc.n = 0;   // v127: càng nhiều dơi cắn cùng một mục tiêu trong thời gian ngắn thì mỗi nhát càng yếu (×0.78 mỗi nhát liên tiếp, tối thiểu 30%)
             const dmul = Math.max(0.30, Math.pow(0.68, rc.n));   /* v148: giảm tối đa 70% (trước 85%) */ rc.n++; rc.at = sw.age; sw.rec.set(t, rc);
-            const dd = damageEnemy(t, bite * dmul, 'magic', false, { quiet: true, mute: true }) || 0; sw.total += dd; if (dd > 0) healPlayer(dd * R.biteVamp);
+            const dd = damageEnemy(t, bite * dmul, 'magic', false, { quiet: true, mute: true, noFx: true }) || 0;   // v182: dơi cắn liên tục — không số nổi, không chớp sáng
+           sw.total += dd; if (dd > 0) healPlayer(dd * R.biteVamp);
             burst(t.x + (Math.random() - 0.5) * 18, t.y - t.radius + (Math.random() - 0.5) * 12, '#f472b6', 2, 70, 0.3);
             if (Math.random() < 0.18) b.t = null;
           }
@@ -12817,8 +12823,8 @@ function updateHellBats(dt) {   // v90: bầy dơi Địa Ngục (logic gốc t�
       if (k >= 1 || sw.bats.every(b => Math.hypot(P.x - b.x, P.y - 30 - b.y) < 12)) {
         const heal = Math.round(sw.total * R.healPct), missing = Math.max(0, S.maxHp - P.hp), toHeal = Math.min(missing, heal), over = heal - toHeal;
         if (toHeal > 0) healPlayer(toHeal);
-        if (over > 0) { P.shield += over; P.shieldT = Math.max(P.shieldT || 0, 8); floatText(P.x, P.y - 90, '🛡️ +' + over, '#c4b5fd', 15); }
-        fx('nqFlare', P, '#f472b6', 1.6, 0.6, P); popTxt(P.x, P.y - 110, '🦇 Hút ' + heal, '#f9a8d4', 15, { life: 1 });
+        /* v186: hồi dư không còn thành giáp ảo */
+        fx('nqFlare', P, '#f472b6', 1.6, 0.6, P); popTxt(P.x, P.y - 110, '🦇 Hút ' + toHeal, '#f9a8d4', 15, { life: 1 });
         H.splice(i, 1);
       }
     }
@@ -12831,7 +12837,7 @@ function updateZones(dt) {
     z.t += dt; z.tick -= dt;
     if (z.tick <= 0) {
       z.tick = ULT.acolyte.tick; const dmg = ULT.acolyte.flat + ULT.acolyte.atkR * z.atk + ULT.acolyte.apR * z.ap;
-      for (const e of eInCircle(z.x, z.y, z.r)) { damageEnemy(e, dmg, 'magic', false, { quiet: true }); if (Math.random() < 0.5) burst(e.x, e.y - e.radius, '#fde047', 3, 80, 0.35); }
+      for (const e of eInCircle(z.x, z.y, z.r)) { damageEnemy(e, dmg, 'magic', false, { quiet: true, noFlash: true }); if (Math.random() < 0.5) burst(e.x, e.y - e.radius, '#fde047', 3, 80, 0.35); }
       burst(z.x + (Math.random() - 0.5) * z.r, z.y + (Math.random() - 0.5) * z.r * 0.8, '#fef08a', 2, 50, 0.7);
     }
     if (z.t >= z.life) Z.splice(i, 1);
